@@ -24,8 +24,6 @@ namespace openauto
 namespace projection
 {
 
-std::mutex RtAudioOutput::mutex_;
-
 RtAudioOutput::RtAudioOutput(uint32_t channelCount, uint32_t sampleSize, uint32_t sampleRate)
     : channelCount_(channelCount)
     , sampleSize_(sampleSize)
@@ -50,8 +48,8 @@ bool RtAudioOutput::open()
         try
         {
             RtAudio::StreamOptions streamOptions;
-            streamOptions.flags = RTAUDIO_MINIMIZE_LATENCY | RTAUDIO_SCHEDULE_REALTIME;
-            uint32_t bufferFrames = sampleRate_ == 16000 ? 1024 : 2048; //according to the observation of audio packets
+            streamOptions.flags = RTAUDIO_MINIMIZE_LATENCY;
+            uint32_t bufferFrames = sampleRate_ == 16000 ? 2048 : 4096;
             dac_->openStream(&parameters, nullptr, RTAUDIO_SINT16, sampleRate_, &bufferFrames, &RtAudioOutput::audioBufferReadHandler, static_cast<void*>(this), &streamOptions);
             return audioBuffer_.open(QIODevice::ReadWrite);
         }
@@ -141,7 +139,6 @@ int RtAudioOutput::audioBufferReadHandler(void* outputBuffer, void* inputBuffer,
                                           double streamTime, RtAudioStreamStatus status, void* userData)
 {
     RtAudioOutput* self = static_cast<RtAudioOutput*>(userData);
-    std::lock_guard<decltype(self->mutex_)> lock(self->mutex_);
 
     const auto bufferSize = nBufferFrames * (self->sampleSize_ / 8) * self->channelCount_;
     self->audioBuffer_.read(reinterpret_cast<char*>(outputBuffer), bufferSize);

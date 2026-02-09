@@ -48,6 +48,12 @@ void QtAudioOutput::createAudioOutput()
 {
     OPENAUTO_LOG(debug) << "[QtAudioOutput] create.";
     audioOutput_ = std::make_unique<QAudioOutput>(QAudioDeviceInfo::defaultOutputDevice(), audioFormat_);
+
+    // Configure buffer size (16KB = ~85ms @ 48kHz stereo, ~500ms @ 16kHz mono)
+    audioOutput_->setBufferSize(16384);
+
+    // Set notification interval for smoother callbacks
+    audioOutput_->setNotifyInterval(20);  // 20ms notifications
 }
 
 bool QtAudioOutput::open()
@@ -92,20 +98,20 @@ uint32_t QtAudioOutput::getSampleRate() const
 
 void QtAudioOutput::onStartPlayback()
 {
-    if(!playbackStarted_)
+    if(playbackStarted_)
     {
-        audioOutput_->start(&audioBuffer_);
-        playbackStarted_ = true;
+        audioOutput_->stop();
     }
-    else
-    {
-        audioOutput_->resume();
-    }
+
+    audioBuffer_.reset();
+    audioOutput_->start(&audioBuffer_);
+    playbackStarted_ = true;
 }
 
 void QtAudioOutput::onSuspendPlayback()
 {
-    audioOutput_->suspend();
+    // Don't stop immediately - let the buffer drain naturally
+    // The next start() will stop and clear everything
 }
 
 void QtAudioOutput::onStopPlayback()
