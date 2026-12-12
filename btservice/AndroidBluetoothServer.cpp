@@ -12,8 +12,13 @@ AndroidBluetoothServer::AndroidBluetoothServer(openauto::configuration::IConfigu
     : rfcommServer_(std::make_unique<QBluetoothServer>(QBluetoothServiceInfo::RfcommProtocol, this))
     , socket_(nullptr)
     , config_(std::move(config))
+    , socketInfoTimer_(new QTimer(this))
+    , socketInfoRetries_(0)
+    , pendingSocketInfo_(SocketInfoPending::None)
 {
     connect(rfcommServer_.get(), &QBluetoothServer::newConnection, this, &AndroidBluetoothServer::onClientConnected);
+    socketInfoTimer_->setSingleShot(true);
+    connect(socketInfoTimer_, &QTimer::timeout, this, &AndroidBluetoothServer::processSocketInfoPending);
 }
 
 bool AndroidBluetoothServer::start(const QBluetoothAddress& address, uint16_t portNumber)
@@ -29,7 +34,9 @@ void AndroidBluetoothServer::onClientConnected()
     {
         OPENAUTO_LOG(info) << "[AndroidBluetoothServer] Device Connected: " << socket_->peerName().toStdString();
         connect(socket_, SIGNAL(readyRead()), this, SLOT(readSocket()));
-        writeSocketInfoRequest();
+        socketInfoRetries_ = 0;
+        pendingSocketInfo_ = SocketInfoPending::Request;
+        processSocketInfoPending();
     }
     else
     {
@@ -54,18 +61,9 @@ bool AndroidBluetoothServer::writeProtoMessage(uint16_t messageType, google::pro
     return true;
 }
 
-void AndroidBluetoothServer::writeSocketInfoRequest()
+void AndroidBluetoothServer::writeSocketInfoRequest(const QString& ipAddr)
 {
     OPENAUTO_LOG(info) << "[AndroidBluetoothServer] Sending SocketInfoRequest.";
-
-    QString ipAddr;
-    foreach(QHostAddress addr, QNetworkInterface::allAddresses())
-    {
-        if(!addr.isLoopback() && (addr.protocol() == QAbstractSocket::IPv4Protocol))
-        {
-            ipAddr = addr.toString();
-        }
-    }
 
     btservice::proto::SocketInfoRequest socketInfoRequest;
     socketInfoRequest.set_ip_address(ipAddr.toStdString());
@@ -83,17 +81,9 @@ void AndroidBluetoothServer::writeSocketInfoRequest()
         OPENAUTO_LOG(error) << "[AndroidBluetoothServer] Error sending SocketInfoRequest.";
     }
 }
-void AndroidBluetoothServer::writeSocketInfoResponse()
+void AndroidBluetoothServer::writeSocketInfoResponse(const QString& ipAddr)
 {
     OPENAUTO_LOG(info) << "[AndroidBluetoothServer] Sending SocketInfoResponse.";
-    QString ipAddr;
-    foreach(QHostAddress addr, QNetworkInterface::allAddresses())
-    {
-        if(!addr.isLoopback() && (addr.protocol() == QAbstractSocket::IPv4Protocol))
-        {
-            ipAddr = addr.toString();
-        }
-    }
 
     btservice::proto::SocketInfoResponse socketInfoResponse;
     socketInfoResponse.set_ip_address(ipAddr.toStdString());
@@ -137,7 +127,72 @@ void AndroidBluetoothServer::handleSocketInfoRequest(QByteArray data)
 
     btservice::proto::SocketInfoRequest socketInfoRequest;
     
-    writeSocketInfoResponse();
+    socketInfoRetries_ = 0;
+    pendingSocketInfo_ = SocketInfoPending::Response;
+    processSocketInfoPending();
+}
+
+QString AndroidBluetoothServer::getWlan0IPv4() const
+{
+    QNetworkInterface iface = QNetworkInterface::interfaceFromName("wlan0");
+    if(!iface.isValid())
+    {
+        return QString();
+    }
+
+    auto flags = iface.flags();
+    if(!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning))
+    {
+        return QString();
+    }
+
+    const auto entries = iface.addressEntries();
+    for(const auto& entry : entries)
+    {
+        if(entry.ip().protocol() == QAbstractSocket::IPv4Protocol && !entry.ip().isLoopback())
+        {
+            return entry.ip().toString();
+        }
+    }
+
+    return QString();
+}
+
+void AndroidBluetoothServer::processSocketInfoPending()
+{
+    if(pendingSocketInfo_ == SocketInfoPending::None)
+    {
+        return;
+    }
+
+    const QString ipAddr = this->getWlan0IPv4();
+    if(ipAddr.isEmpty())
+    {
+        ++socketInfoRetries_;
+        if(socketInfoRetries_ % 20 == 0)
+        {
+            OPENAUTO_LOG(warning) << "[AndroidBluetoothServer] wlan0 not ready yet. Waiting to send SocketInfo...";
+        }
+        socketInfoTimer_->start(500);
+        return;
+    }
+
+    socketInfoRetries_ = 0;
+
+    switch(pendingSocketInfo_)
+    {
+        case SocketInfoPending::Request:
+            pendingSocketInfo_ = SocketInfoPending::None;
+            writeSocketInfoRequest(ipAddr);
+            break;
+        case SocketInfoPending::Response:
+            pendingSocketInfo_ = SocketInfoPending::None;
+            writeSocketInfoResponse(ipAddr);
+            break;
+        case SocketInfoPending::None:
+        default:
+            break;
+    }
 }
 
 void AndroidBluetoothServer::writeNetworkInfoMessage()

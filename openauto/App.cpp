@@ -34,6 +34,9 @@ App::App(boost::asio::io_service& ioService, aasdk::usb::USBWrapper& usbWrapper,
     , androidAutoEntityFactory_(androidAutoEntityFactory)
     , usbHub_(std::move(usbHub))
     , acceptor_(ioService_, boost::asio::ip::tcp::endpoint(boost::asio::ip::tcp::v4(), 5000))
+    , wirelessWatchdog_(ioService_)
+    , wirelessWatchdogActive_(false)
+    , wirelessAcceptPending_(false)
     , connectedAccessoriesEnumerator_(std::move(connectedAccessoriesEnumerator))
     , isStopped_(false)
 {
@@ -44,6 +47,7 @@ void App::waitForDevice(bool enumerate)
 {
     this->waitForUSBDevice();
     this->waitForWirelessDevice();
+    this->startWirelessWatchdog();
 
     if(enumerate)
     {
@@ -154,7 +158,110 @@ void App::waitForWirelessDevice()
     OPENAUTO_LOG(info) << "[App] Waiting for Wireless device...";
 
     auto socket = std::make_shared<boost::asio::ip::tcp::socket>(ioService_);
-    acceptor_.async_accept(*socket, [this, socket](const boost::system::error_code &) { this->start(socket); });
+    wirelessAcceptPending_ = true;
+    acceptor_.async_accept(*socket, [this, socket](const boost::system::error_code &ec) {
+        wirelessAcceptPending_ = false;
+        if(ec)
+        {
+            if(ec != boost::asio::error::operation_aborted)
+            {
+                OPENAUTO_LOG(error) << "[App] Wireless accept error: " << ec.message();
+            }
+            this->waitForWirelessDevice();
+            return;
+        }
+        this->start(socket);
+    });
+}
+
+void App::startWirelessWatchdog()
+{
+    if(wirelessWatchdogActive_)
+    {
+        return;
+    }
+    wirelessWatchdogActive_ = true;
+
+    auto self = this->shared_from_this();
+    wirelessWatchdog_.expires_from_now(boost::posix_time::seconds(5));
+    wirelessWatchdog_.async_wait([this, self](const boost::system::error_code& ec) {
+        if(ec || isStopped_)
+        {
+            wirelessWatchdogActive_ = false;
+            return;
+        }
+
+        if(androidAutoEntity_ == nullptr && !wirelessAcceptPending_)
+        {
+            OPENAUTO_LOG(info) << "[App] Wireless accept not pending. Restarting listener.";
+            this->resetWirelessListener();
+            this->waitForWirelessDevice();
+        }
+
+        wirelessWatchdogActive_ = false;
+        this->startWirelessWatchdog();
+    });
+}
+
+void App::prepareForSuspend()
+{
+    strand_.dispatch([this, self = this->shared_from_this()]() {
+        boost::system::error_code ec;
+        acceptor_.cancel(ec);
+        acceptor_.close(ec);
+        if(androidAutoEntity_ != nullptr)
+        {
+            OPENAUTO_LOG(info) << "[App] Stopping AndroidAutoEntity for suspend.";
+            androidAutoEntity_->stop();
+            androidAutoEntity_.reset();
+        }
+        OPENAUTO_LOG(info) << "[App] Wireless listener closed for suspend.";
+    });
+}
+
+void App::restartWirelessAfterResume()
+{
+    strand_.dispatch([this, self = this->shared_from_this()]() {
+        this->resetWirelessListener();
+        this->waitForWirelessDevice();
+    });
+}
+
+void App::resetWirelessListener()
+{
+    boost::system::error_code ec;
+    acceptor_.cancel(ec);
+    acceptor_.close(ec);
+
+    acceptor_.open(boost::asio::ip::tcp::v4(), ec);
+    if(ec)
+    {
+        OPENAUTO_LOG(error) << "[App] Failed to open wireless acceptor: " << ec.message();
+        return;
+    }
+
+    acceptor_.set_option(boost::asio::socket_base::reuse_address(true), ec);
+    if(ec)
+    {
+        OPENAUTO_LOG(error) << "[App] Failed to set reuse_address: " << ec.message();
+        return;
+    }
+
+    acceptor_.bind(boost::asio::ip::tcp::endpoint(boost::asio::ip::tcp::v4(), 5000), ec);
+    if(ec)
+    {
+        OPENAUTO_LOG(error) << "[App] Failed to bind wireless acceptor: " << ec.message();
+        return;
+    }
+
+    acceptor_.listen(boost::asio::socket_base::max_listen_connections, ec);
+    if(ec)
+    {
+        OPENAUTO_LOG(error) << "[App] Failed to listen on wireless acceptor: " << ec.message();
+        return;
+    }
+
+    OPENAUTO_LOG(info) << "[App] Wireless listener reset after resume.";
 }
 
 void App::onAndroidAutoQuit()

@@ -25,6 +25,7 @@
 #include "aasdk/TCP/ITCPEndpoint.hpp"
 #include "openauto/Service/IAndroidAutoEntityEventHandler.hpp"
 #include "openauto/Service/IAndroidAutoEntityFactory.hpp"
+#include <boost/asio/deadline_timer.hpp>
 
 namespace openauto
 {
@@ -41,12 +42,16 @@ public:
     void start(aasdk::tcp::ITCPEndpoint::SocketPointer socket);
     void stop();
     void onAndroidAutoQuit() override;
+    void prepareForSuspend();
+    void restartWirelessAfterResume();
 
 private:
     using std::enable_shared_from_this<App>::shared_from_this;
     void enumerateDevices();
     void waitForUSBDevice();
     void waitForWirelessDevice();
+    void resetWirelessListener();
+    void startWirelessWatchdog();
     void aoapDeviceHandler(aasdk::usb::DeviceHandle deviceHandle);
     void onUSBHubError(const aasdk::error::Error& error);
 
@@ -57,6 +62,9 @@ private:
     openauto::service::IAndroidAutoEntityFactory& androidAutoEntityFactory_;
     aasdk::usb::IUSBHub::Pointer usbHub_;
     boost::asio::ip::tcp::acceptor acceptor_;
+    boost::asio::deadline_timer wirelessWatchdog_;
+    bool wirelessWatchdogActive_;
+    bool wirelessAcceptPending_;
     aasdk::usb::IConnectedAccessoriesEnumerator::Pointer connectedAccessoriesEnumerator_;
     openauto::service::IAndroidAutoEntity::Pointer androidAutoEntity_;
     bool isStopped_;

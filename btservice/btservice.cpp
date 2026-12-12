@@ -8,17 +8,9 @@ namespace btservice
 btservice::btservice(openauto::configuration::IConfiguration::Pointer config)
     : androidBluetoothService_(cServicePortNumber)
     , androidBluetoothServer_(config)
+    , config_(std::move(config))
 {
-    QBluetoothAddress address;
-    auto adapters = QBluetoothLocalDevice::allDevices();
-    if(adapters.size() > 0)
-    {
-        address = adapters.at(0).address();
-    }
-    else
-    {
-        OPENAUTO_LOG(error) << "[btservice] No adapter found.";
-    }
+    QBluetoothAddress address = this->getAdapterAddress();
 
     if(!androidBluetoothServer_.start(address, cServicePortNumber))
     {
@@ -37,8 +29,46 @@ btservice::btservice(openauto::configuration::IConfiguration::Pointer config)
     {
         OPENAUTO_LOG(info) << "[btservice] Service registered, port: " << cServicePortNumber;
     }
-    if(config->getAutoconnectBluetooth())
-        connectToBluetooth(QBluetoothAddress(QString::fromStdString(config->getLastBluetoothPair())), address);
+    if(config_->getAutoconnectBluetooth())
+        connectToBluetooth(QBluetoothAddress(QString::fromStdString(config_->getLastBluetoothPair())), address);
+}
+
+QBluetoothAddress btservice::getAdapterAddress() const
+{
+    QBluetoothAddress address;
+    auto adapters = QBluetoothLocalDevice::allDevices();
+    if(adapters.size() > 0)
+    {
+        address = adapters.at(0).address();
+    }
+    else
+    {
+        OPENAUTO_LOG(error) << "[btservice] No adapter found.";
+    }
+    return address;
+}
+
+void btservice::autoconnectLastDevice()
+{
+    if(!config_->getAutoconnectBluetooth())
+    {
+        return;
+    }
+
+    const auto lastPair = config_->getLastBluetoothPair();
+    if(lastPair.empty())
+    {
+        return;
+    }
+
+    const auto controller = this->getAdapterAddress();
+    if(controller.isNull())
+    {
+        return;
+    }
+
+    OPENAUTO_LOG(info) << "[btservice] Autoconnecting last bluetooth device after resume.";
+    connectToBluetooth(QBluetoothAddress(QString::fromStdString(lastPair)), controller);
 }
 
 void btservice::connectToBluetooth(QBluetoothAddress addr, QBluetoothAddress controller)

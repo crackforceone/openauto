@@ -57,6 +57,7 @@ private:
     QAudioFormat audioFormat_;
     QIODevice* ioDevice_;
     std::unique_ptr<QAudioInput> audioInput_;
+    QString currentDeviceName_;
     ReadPromise::Pointer readPromise_;
     mutable std::mutex mutex_;
 

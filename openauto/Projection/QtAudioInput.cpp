@@ -46,7 +46,9 @@ QtAudioInput::QtAudioInput(uint32_t channelCount, uint32_t sampleSize, uint32_t 
 void QtAudioInput::createAudioInput()
 {
     OPENAUTO_LOG(debug) << "[AudioInput] create.";
-    audioInput_ = (std::make_unique<QAudioInput>(QAudioDeviceInfo::defaultInputDevice(), audioFormat_));
+    const auto device = QAudioDeviceInfo::defaultInputDevice();
+    audioInput_ = (std::make_unique<QAudioInput>(device, audioFormat_));
+    currentDeviceName_ = device.deviceName();
 }
 
 bool QtAudioInput::open()
@@ -109,6 +111,17 @@ uint32_t QtAudioInput::getSampleRate() const
 void QtAudioInput::onStartRecording(StartPromise::Pointer promise)
 {
     std::lock_guard<decltype(mutex_)> lock(mutex_);
+
+    // Re-resolve the default input device on every start: the device chosen when the AA session
+    // was created may no longer exist (PulseAudio source renamed/re-created after resume, replug
+    // or an audio config change), which would make every later recording fail until reconnect.
+    const auto device = QAudioDeviceInfo::defaultInputDevice();
+    if(audioInput_ == nullptr || device.deviceName() != currentDeviceName_)
+    {
+        OPENAUTO_LOG(info) << "[AudioInput] using input device: " << device.deviceName().toStdString();
+        audioInput_ = std::make_unique<QAudioInput>(device, audioFormat_);
+        currentDeviceName_ = device.deviceName();
+    }
 
     ioDevice_ = audioInput_->start();
 

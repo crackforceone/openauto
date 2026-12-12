@@ -16,6 +16,8 @@
 *  along with openauto. If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <cstring>
+
 #include "openauto/Projection/RtAudioOutput.hpp"
 #include "OpenautoLog.hpp"
 
@@ -141,6 +143,7 @@ int RtAudioOutput::audioBufferReadHandler(void* outputBuffer, void* inputBuffer,
     RtAudioOutput* self = static_cast<RtAudioOutput*>(userData);
 
     const auto bufferSize = nBufferFrames * (self->sampleSize_ / 8) * self->channelCount_;
+    std::memset(outputBuffer, 0, bufferSize);
     self->audioBuffer_.read(reinterpret_cast<char*>(outputBuffer), bufferSize);
     return 0;
 }

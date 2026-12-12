@@ -110,8 +110,9 @@ void QtAudioOutput::onStartPlayback()
 
 void QtAudioOutput::onSuspendPlayback()
 {
-    // Don't stop immediately - let the buffer drain naturally
-    // The next start() will stop and clear everything
+    audioOutput_->stop();
+    audioBuffer_.reset();
+    playbackStarted_ = false;
 }
 
 void QtAudioOutput::onStopPlayback()

@@ -88,6 +88,7 @@ bool SequentialBuffer::atEnd() const
 
 bool SequentialBuffer::reset()
 {
+    std::lock_guard<decltype(mutex_)> lock(mutex_);
     data_.clear();
     return true;
 }

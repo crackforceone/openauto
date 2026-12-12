@@ -16,13 +16,16 @@ class btservice
 {
 public:
     btservice(openauto::configuration::IConfiguration::Pointer config);
+    void autoconnectLastDevice();
 
 private:
     const uint16_t cServicePortNumber = 22;
+    QBluetoothAddress getAdapterAddress() const;
     void connectToBluetooth(QBluetoothAddress addr, QBluetoothAddress controller);
     openauto::btservice::AndroidBluetoothService androidBluetoothService_;
     openauto::btservice::AndroidBluetoothServer androidBluetoothServer_;
     QProcess *btConnectProcess;
+    openauto::configuration::IConfiguration::Pointer config_;
 };
 
 }

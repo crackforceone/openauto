@@ -253,6 +253,11 @@ void ServiceFactory::setAndroidAutoInterface(IAndroidAutoInterface* aa_interface
 
 }
 
+void ServiceFactory::autoconnectBluetooth()
+{
+    btservice_.autoconnectLastDevice();
+}
+
 void ServiceFactory::setNightMode(bool nightMode)
 {
     nightMode_ = nightMode;
