@@ -19,6 +19,13 @@
 #include <cstring>
 
 #include "openauto/Projection/RtAudioOutput.hpp"
+
+// RtAudio 6 (Ubuntu 26.04) reports errors by return value instead of throwing RtAudioError (5.x, Ubuntu 20.04).
+#if defined(RTAUDIO_VERSION_MAJOR) && RTAUDIO_VERSION_MAJOR >= 6
+#define OPENAUTO_RTAUDIO_NO_EXCEPTIONS 1
+#else
+#define OPENAUTO_RTAUDIO_NO_EXCEPTIONS 0
+#endif
 #include "OpenautoLog.hpp"
 
 namespace openauto
@@ -47,11 +54,18 @@ bool RtAudioOutput::open()
         parameters.nChannels = channelCount_;
         parameters.firstChannel = 0;
 
+        RtAudio::StreamOptions streamOptions;
+        streamOptions.flags = RTAUDIO_MINIMIZE_LATENCY;
+        uint32_t bufferFrames = sampleRate_ == 16000 ? 2048 : 4096;
+#if OPENAUTO_RTAUDIO_NO_EXCEPTIONS
+        if(dac_->openStream(&parameters, nullptr, RTAUDIO_SINT16, sampleRate_, &bufferFrames, &RtAudioOutput::audioBufferReadHandler, static_cast<void*>(this), &streamOptions) == RTAUDIO_NO_ERROR)
+        {
+            return audioBuffer_.open(QIODevice::ReadWrite);
+        }
+        OPENAUTO_LOG(error) << "[RtAudioOutput] Failed to open audio output, what: " << dac_->getErrorText();
+#else
         try
         {
-            RtAudio::StreamOptions streamOptions;
-            streamOptions.flags = RTAUDIO_MINIMIZE_LATENCY;
-            uint32_t bufferFrames = sampleRate_ == 16000 ? 2048 : 4096;
             dac_->openStream(&parameters, nullptr, RTAUDIO_SINT16, sampleRate_, &bufferFrames, &RtAudioOutput::audioBufferReadHandler, static_cast<void*>(this), &streamOptions);
             return audioBuffer_.open(QIODevice::ReadWrite);
         }
@@ -59,6 +73,7 @@ bool RtAudioOutput::open()
         {
             OPENAUTO_LOG(error) << "[RtAudioOutput] Failed to open audio output, what: " << e.what();
         }
+#endif
     }
     else
     {
@@ -79,6 +94,12 @@ void RtAudioOutput::start()
 
     if(dac_->isStreamOpen() && !dac_->isStreamRunning())
     {
+#if OPENAUTO_RTAUDIO_NO_EXCEPTIONS
+        if(dac_->startStream() != RTAUDIO_NO_ERROR)
+        {
+            OPENAUTO_LOG(error) << "[RtAudioOutput] Failed to start audio output, what: " << dac_->getErrorText();
+        }
+#else
         try
         {
             dac_->startStream();
@@ -87,6 +108,7 @@ void RtAudioOutput::start()
         {
             OPENAUTO_LOG(error) << "[RtAudioOutput] Failed to start audio output, what: " << e.what();
         }
+#endif
     }
 }
 
@@ -126,6 +148,12 @@ void RtAudioOutput::doSuspend()
 {
     if(dac_->isStreamOpen() && dac_->isStreamRunning())
     {
+#if OPENAUTO_RTAUDIO_NO_EXCEPTIONS
+        if(dac_->stopStream() != RTAUDIO_NO_ERROR)
+        {
+            OPENAUTO_LOG(error) << "[RtAudioOutput] Failed to suspend audio output, what: " << dac_->getErrorText();
+        }
+#else
         try
         {
             dac_->stopStream();
@@ -134,6 +162,7 @@ void RtAudioOutput::doSuspend()
         {
             OPENAUTO_LOG(error) << "[RtAudioOutput] Failed to suspend audio output, what: " << e.what();
         }
+#endif
     }
 }
 
