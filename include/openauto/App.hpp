@@ -65,6 +65,8 @@ private:
     boost::asio::deadline_timer wirelessWatchdog_;
     bool wirelessWatchdogActive_;
     bool wirelessAcceptPending_;
+    uint64_t wirelessAcceptGeneration_;
+    bool suspended_;
     aasdk::usb::IConnectedAccessoriesEnumerator::Pointer connectedAccessoriesEnumerator_;
     openauto::service::IAndroidAutoEntity::Pointer androidAutoEntity_;
     bool isStopped_;

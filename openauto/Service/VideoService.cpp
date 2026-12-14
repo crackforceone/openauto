@@ -17,6 +17,7 @@
 */
 
 #include "OpenautoLog.hpp"
+#include "openauto/ResumeTiming.hpp"
 #include "openauto/Service/VideoService.hpp"
 
 namespace openauto
@@ -101,6 +102,10 @@ void VideoService::onAVChannelStopIndication(const aasdk::proto::messages::AVCha
 void VideoService::onAVMediaWithTimestampIndication(aasdk::messenger::Timestamp::ValueType timestamp, const aasdk::common::DataConstBuffer& buffer)
 {
     videoOutput_->write(timestamp, buffer);
+    if(resume::active())
+    {
+        resume::mark(resume::kFirstVideoFrame);
+    }
 
     aasdk::proto::messages::AVMediaAckIndication indication;
     indication.set_session(session_);
@@ -116,6 +121,10 @@ void VideoService::onAVMediaWithTimestampIndication(aasdk::messenger::Timestamp:
 void VideoService::onAVMediaIndication(const aasdk::common::DataConstBuffer& buffer)
 {
     videoOutput_->write(0, buffer);
+    if(resume::active())
+    {
+        resume::mark(resume::kFirstVideoFrame);
+    }
 
     aasdk::proto::messages::AVMediaAckIndication indication;
     indication.set_session(session_);

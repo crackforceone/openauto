@@ -8,6 +8,7 @@ namespace btservice
 btservice::btservice(openauto::configuration::IConfiguration::Pointer config)
     : androidBluetoothService_(cServicePortNumber)
     , androidBluetoothServer_(config)
+    , btConnectProcess(nullptr)
     , config_(std::move(config))
 {
     QBluetoothAddress address = this->getAdapterAddress();
@@ -52,12 +53,14 @@ void btservice::autoconnectLastDevice()
 {
     if(!config_->getAutoconnectBluetooth())
     {
+        OPENAUTO_LOG(info) << "[btservice] Bluetooth autoconnect is disabled in the settings, not reconnecting the phone.";
         return;
     }
 
     const auto lastPair = config_->getLastBluetoothPair();
     if(lastPair.empty())
     {
+        OPENAUTO_LOG(info) << "[btservice] No previously paired phone saved, not reconnecting.";
         return;
     }
 
@@ -100,15 +103,42 @@ void btservice::connectToBluetooth(QBluetoothAddress addr, QBluetoothAddress con
 //    btConnectProcess->start(program, QProcess::Unbuffered | QProcess::ReadWrite);
 //    btConnectProcess->waitForFinished();
 #endif
+    if(btConnectProcess != nullptr)
+    {
+        OPENAUTO_LOG(info) << "[btservice] bluetoothctl connect still running, not starting another.";
+        return;
+    }
+
+    // Not waited for: waitForFinished() blocked the Qt main thread (and with it the RFCOMM server
+    // that handles the phone's connection) for as long as bluetoothctl ran, ~2 s.
     btConnectProcess = new QProcess();
     btConnectProcess->setProcessChannelMode(QProcess::SeparateChannels);
     OPENAUTO_LOG(info)<<"[btservice] Attempting to connect to last bluetooth device, "<<addr.toString().toStdString()<<" with bluetoothctl";
-    btConnectProcess->start("bluetoothctl");
-    btConnectProcess->waitForStarted();
-    btConnectProcess->write(QString("select %1\n").arg(controller.toString()).toUtf8());
-    btConnectProcess->write(QString("connect %1\n").arg(addr.toString()).toUtf8());
-    btConnectProcess->closeWriteChannel();
-    btConnectProcess->waitForFinished();
+    QProcess* process = btConnectProcess;
+    QObject::connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), process,
+                     [this, process](int exitCode, QProcess::ExitStatus) {
+                         OPENAUTO_LOG(info) << "[btservice] bluetoothctl finished, exit code " << exitCode;
+                         if(btConnectProcess == process)
+                         {
+                             btConnectProcess = nullptr;
+                         }
+                         process->deleteLater();
+                     });
+    QObject::connect(process, &QProcess::errorOccurred, process, [this, process](QProcess::ProcessError error) {
+        if(error == QProcess::FailedToStart)
+        {
+            OPENAUTO_LOG(error) << "[btservice] could not start bluetoothctl.";
+            if(btConnectProcess == process)
+            {
+                btConnectProcess = nullptr;
+            }
+            process->deleteLater();
+        }
+    });
+    process->start("bluetoothctl");
+    process->write(QString("select %1\n").arg(controller.toString()).toUtf8());
+    process->write(QString("connect %1\n").arg(addr.toString()).toUtf8());
+    process->closeWriteChannel();
 }
 }
 }

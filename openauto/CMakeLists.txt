@@ -1,5 +1,6 @@
 add_library(openauto SHARED
         App.cpp
+        ResumeTiming.cpp
         Service/BluetoothService.cpp
         Service/InputService.cpp
         Service/MediaAudioService.cpp
@@ -38,6 +39,7 @@ add_library(openauto SHARED
         ${CMAKE_SOURCE_DIR}/include/btservice/IAndroidBluetoothServer.hpp
         ${CMAKE_SOURCE_DIR}/include/btservice/IAndroidBluetoothService.hpp
         ${CMAKE_SOURCE_DIR}/include/openauto/App.hpp
+        ${CMAKE_SOURCE_DIR}/include/openauto/ResumeTiming.hpp
         ${CMAKE_SOURCE_DIR}/include/openauto/Configuration/Configuration.hpp
         ${CMAKE_SOURCE_DIR}/include/openauto/Configuration/RecentAddressesList.hpp
         ${CMAKE_SOURCE_DIR}/include/openauto/Configuration/AudioOutputBackendType.hpp

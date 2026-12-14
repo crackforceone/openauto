@@ -64,6 +64,7 @@ private:
     void triggerQuit();
     void schedulePing();
     void sendPing();
+    void startVersionTimeout();
 
     boost::asio::io_service::strand strand_;
     aasdk::messenger::ICryptor::Pointer cryptor_;
@@ -74,6 +75,8 @@ private:
     ServiceList serviceList_;
     IPinger::Pointer pinger_;
     IAndroidAutoEntityEventHandler* eventHandler_;
+    boost::asio::deadline_timer versionTimer_;
+    bool versionReceived_;
 };
 
 }

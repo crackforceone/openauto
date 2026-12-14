@@ -1,6 +1,7 @@
 #include <QNetworkInterface>
 #include <QThread>
 #include "OpenautoLog.hpp"
+#include "openauto/ResumeTiming.hpp"
 #include "btservice/AndroidBluetoothServer.hpp"
 
 namespace openauto
@@ -33,6 +34,7 @@ void AndroidBluetoothServer::onClientConnected()
     if(socket_ != nullptr)
     {
         OPENAUTO_LOG(info) << "[AndroidBluetoothServer] Device Connected: " << socket_->peerName().toStdString();
+        resume::mark(resume::kPhoneBluetooth);
         connect(socket_, SIGNAL(readyRead()), this, SLOT(readSocket()));
         socketInfoRetries_ = 0;
         pendingSocketInfo_ = SocketInfoPending::Request;
@@ -75,6 +77,7 @@ void AndroidBluetoothServer::writeSocketInfoRequest(const QString& ipAddr)
     if(this->writeProtoMessage(1, socketInfoRequest))
     {
         OPENAUTO_LOG(info) << "[AndroidBluetoothServer] Sent SocketInfoRequest.";
+        resume::mark(resume::kSocketInfoSent);
     }
     else
     {
@@ -99,6 +102,7 @@ void AndroidBluetoothServer::writeSocketInfoResponse(const QString& ipAddr)
     if(this->writeProtoMessage(7, socketInfoResponse))
     {
         OPENAUTO_LOG(info) << "[AndroidBluetoothServer] Sent SocketInfoResponse.";
+        resume::mark(resume::kSocketInfoSent);
     }
     else
     {
@@ -166,6 +170,14 @@ void AndroidBluetoothServer::processSocketInfoPending()
     }
 
     const QString ipAddr = this->getWlan0IPv4();
+    if(!ipAddr.isEmpty() && !resume::socketInfoAllowed())
+    {
+        // Hotspot is up, but dash holds the phone back after a resume until the audio chain is
+        // rebuilt (bounded by dash). Telling the phone now would start the AA session early.
+        resume::mark(resume::kSocketInfoHeld);
+        socketInfoTimer_->start(200);
+        return;
+    }
     if(ipAddr.isEmpty())
     {
         ++socketInfoRetries_;
@@ -173,7 +185,9 @@ void AndroidBluetoothServer::processSocketInfoPending()
         {
             OPENAUTO_LOG(warning) << "[AndroidBluetoothServer] wlan0 not ready yet. Waiting to send SocketInfo...";
         }
-        socketInfoTimer_->start(500);
+        resume::mark(resume::kSocketInfoHeld);
+        // Poll faster during a resume: this wait is on the critical path to the phone joining.
+        socketInfoTimer_->start(resume::active() ? 200 : 500);
         return;
     }
 
@@ -227,6 +241,7 @@ void AndroidBluetoothServer::writeNetworkInfoMessage()
     if(this->writeProtoMessage(3, networkMessage))
     {
         OPENAUTO_LOG(info) << "[AndroidBluetoothServer] Sent NetworkInfoMessage";
+        resume::mark(resume::kCredentialsSent);
     }
     else
     {

@@ -16,14 +16,30 @@
 *  along with openauto. If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <atomic>
 #include "aasdk/Channel/Control/ControlServiceChannel.hpp"
 #include "openauto/Service/AndroidAutoEntity.hpp"
 #include "OpenautoLog.hpp"
+#include "openauto/ResumeTiming.hpp"
 
 namespace openauto
 {
 namespace service
 {
+
+namespace
+{
+// How long the phone gets to answer the version request, the first message of a session.
+// Measured over 30 sessions: a working phone answers in 7-305 ms (median 22 ms). A phone that
+// does not answer within that never answers at all (seen ~1 in 16 sessions); without this limit
+// it was only noticed by the 10 s ping timeout. Closing the connection early makes the phone
+// start over (it reconnects in ~1-1.5 s), so a silent first attempt costs ~2 s instead of ~10 s.
+constexpr long kVersionTimeoutMs = 2000;
+
+// Safety net: the attempt right after a version timeout runs without this limit (only the
+// normal ping timeout), so a phone that is slow rather than silent can never be locked out.
+std::atomic<bool> lastVersionTimedOut{false};
+}
 
 AndroidAutoEntity::AndroidAutoEntity(boost::asio::io_service& ioService,
                                      aasdk::messenger::ICryptor::Pointer cryptor,
@@ -41,6 +57,8 @@ AndroidAutoEntity::AndroidAutoEntity(boost::asio::io_service& ioService,
     , serviceList_(std::move(serviceList))
     , pinger_(std::move(pinger))
     , eventHandler_(nullptr)
+    , versionTimer_(ioService)
+    , versionReceived_(false)
 {
 }
 
@@ -62,7 +80,32 @@ void AndroidAutoEntity::start(IAndroidAutoEntityEventHandler& eventHandler)
         versionRequestPromise->then([]() {}, std::bind(&AndroidAutoEntity::onChannelError, this->shared_from_this(), std::placeholders::_1));
         controlServiceChannel_->sendVersionRequest(std::move(versionRequestPromise));
         controlServiceChannel_->receive(this->shared_from_this());
+        this->startVersionTimeout();
     });
+}
+
+void AndroidAutoEntity::startVersionTimeout()
+{
+    if(lastVersionTimedOut.exchange(false))
+    {
+        OPENAUTO_LOG(info) << "[AndroidAutoEntity] previous attempt got no version response; "
+                              "this attempt waits with the normal ping timeout instead of "
+                           << kVersionTimeoutMs << " ms.";
+        return;
+    }
+
+    versionTimer_.expires_from_now(boost::posix_time::milliseconds(kVersionTimeoutMs));
+    versionTimer_.async_wait(strand_.wrap([this, self = this->shared_from_this()](const boost::system::error_code& ec) {
+        if(ec || versionReceived_ || eventHandler_ == nullptr)
+        {
+            return;
+        }
+        OPENAUTO_LOG(warning) << "[AndroidAutoEntity] phone did not answer the version request within "
+                              << kVersionTimeoutMs << " ms; closing the connection so the phone starts over.";
+        lastVersionTimedOut = true;
+        resume::mark("phone silent, session restarted (2 s version timeout)");
+        this->triggerQuit();
+    }));
 }
 
 void AndroidAutoEntity::stop()
@@ -72,6 +115,8 @@ void AndroidAutoEntity::stop()
 
         eventHandler_ = nullptr;
         std::for_each(serviceList_.begin(), serviceList_.end(), std::bind(&IService::stop, std::placeholders::_1));
+        boost::system::error_code ec;
+        versionTimer_.cancel(ec);
         pinger_->cancel();
         messenger_->stop();
         transport_->stop();
@@ -84,6 +129,10 @@ void AndroidAutoEntity::onVersionResponse(uint16_t majorCode, uint16_t minorCode
     OPENAUTO_LOG(info) << "[AndroidAutoEntity] version response, version: " << majorCode
                        << "." << minorCode
                        << ", status: " << status;
+
+    versionReceived_ = true;
+    boost::system::error_code ec;
+    versionTimer_.cancel(ec);
 
     if(status == aasdk::proto::enums::VersionResponseStatus::MISMATCH)
     {
@@ -129,6 +178,7 @@ void AndroidAutoEntity::onHandshake(const aasdk::common::DataConstBuffer& payloa
         else
         {
             OPENAUTO_LOG(info) << "[AndroidAutoEntity] Auth completed.";
+            resume::mark(resume::kHandshake);
 
             aasdk::proto::messages::AuthCompleteIndication authCompleteIndication;
             authCompleteIndication.set_status(aasdk::proto::enums::Status::OK);
