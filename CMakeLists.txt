@@ -47,7 +47,6 @@ find_package(Protobuf REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(rtaudio REQUIRED)
 find_package(aasdk REQUIRED)
-find_package(h264 REQUIRED)
 find_package(Qt5 COMPONENTS DBus REQUIRED)
 find_package(Threads)
 
@@ -58,7 +57,6 @@ endif()
 
 if(GST_BUILD)
     find_package(GObject)
-    find_package(Qt5GStreamer)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LIBDRM REQUIRED libdrm)
     pkg_check_modules(GST REQUIRED
