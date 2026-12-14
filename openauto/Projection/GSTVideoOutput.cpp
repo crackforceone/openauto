@@ -31,6 +31,7 @@
 #include <unistd.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+#include <drm_fourcc.h>
 /////////////////////////
 
 #include <QGuiApplication>
@@ -57,6 +58,10 @@ GSTVideoOutput::GSTVideoOutput(configuration::IConfiguration::Pointer configurat
 
     // Get plane ID from DRM
     int planeId = 93; // Default fallback
+    // Whether the video plane can scan out NV12 (the decoder's native format) directly.
+    // If not, mppvideodec has to convert to RGB with RGA, which on kernel 6.1 fails on boards
+    // with more than 4 GB of RAM ("RGA_BLIT fail: Bad address", no video).
+    bool planeHasNV12 = false;
     int fd = ::open("/dev/dri/card0", O_RDWR);  // Use global open() function
     if (fd >= 0) {
         drmModePlaneRes* planes = drmModeGetPlaneResources(fd);
@@ -64,6 +69,12 @@ GSTVideoOutput::GSTVideoOutput(configuration::IConfiguration::Pointer configurat
             drmModePlane* plane = drmModeGetPlane(fd, planes->planes[1]);
             if (plane) {
                 planeId = plane->plane_id;
+                for (uint32_t i = 0; i < plane->count_formats; i++) {
+                    if (plane->formats[i] == DRM_FORMAT_NV12) {
+                        planeHasNV12 = true;
+                        break;
+                    }
+                }
                 drmModeFreePlane(plane);
             }
             drmModeFreePlaneResources(planes);
@@ -87,7 +98,14 @@ GSTVideoOutput::GSTVideoOutput(configuration::IConfiguration::Pointer configurat
     //videoContainer_->height());
 
     std::string vidLaunchStr = "appsrc name=mysrc is-live=true block=true max-latency=100 do-timestamp=false stream-type=stream ! queue ! h264parse ! capssetter caps=\"video/x-h264\" ! ";
-    vidLaunchStr += ToPipeline(findPreferredVideoDecoder());
+    H264_Decoder decoder = findPreferredVideoDecoder();
+    if (decoder == rockchipmpp && planeHasNV12) {
+        vidLaunchStr += "mppvideodec format=NV12";
+    } else {
+        vidLaunchStr += ToPipeline(decoder);
+    }
+    OPENAUTO_LOG(info) << "[GSTVideoOutput] Video plane " << planeId
+                       << (planeHasNV12 ? " supports NV12" : " has no NV12, decoder converts to RGB");
     vidLaunchStr += " ! videocrop top=0 bottom=0 name=videocropper ! capsfilter caps=video/x-raw name=mycapsfilter";
     
     
