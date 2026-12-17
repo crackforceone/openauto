@@ -64,18 +64,31 @@ GSTVideoOutput::GSTVideoOutput(configuration::IConfiguration::Pointer configurat
     bool planeHasNV12 = false;
     int fd = ::open("/dev/dri/card0", O_RDWR);  // Use global open() function
     if (fd >= 0) {
+        // Pick the first free overlay plane that can scan out NV12 (on the RK3568: an
+        // Esmart window). Plane IDs and their order differ between kernels (plane 98 on
+        // Hardkernel's 6.1.141, 96 on linux-6.1-stan-rkr4), so don't rely on a position.
+        // Without DRM_CLIENT_CAP_UNIVERSAL_PLANES this list has overlay planes only.
         drmModePlaneRes* planes = drmModeGetPlaneResources(fd);
-        if (planes && planes->count_planes > 1) {
-            drmModePlane* plane = drmModeGetPlane(fd, planes->planes[1]);
-            if (plane) {
-                planeId = plane->plane_id;
-                for (uint32_t i = 0; i < plane->count_formats; i++) {
-                    if (plane->formats[i] == DRM_FORMAT_NV12) {
-                        planeHasNV12 = true;
-                        break;
+        if (planes) {
+            for (uint32_t p = 0; p < planes->count_planes && !planeHasNV12; p++) {
+                drmModePlane* plane = drmModeGetPlane(fd, planes->planes[p]);
+                if (!plane) {
+                    continue;
+                }
+                if (plane->crtc_id == 0) {  // not in use (e.g. by X)
+                    for (uint32_t i = 0; i < plane->count_formats; i++) {
+                        if (plane->formats[i] == DRM_FORMAT_NV12) {
+                            planeId = plane->plane_id;
+                            planeHasNV12 = true;
+                            break;
+                        }
                     }
                 }
                 drmModeFreePlane(plane);
+            }
+            // Fallback: the old behaviour (second overlay plane), decoder converts to RGB.
+            if (!planeHasNV12 && planes->count_planes > 1) {
+                planeId = planes->planes[1];
             }
             drmModeFreePlaneResources(planes);
         }
