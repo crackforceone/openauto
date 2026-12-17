@@ -218,7 +218,7 @@ void AndroidBluetoothServer::writeNetworkInfoMessage()
     OPENAUTO_LOG(info) << "[AndroidBluetoothServer] SSID: "<<config_->getWifiSSID();
 
     networkMessage.set_psk(config_->getWifiPassword());
-    OPENAUTO_LOG(info) << "[AndroidBluetoothServer] PSKEY: "<<config_->getWifiPassword();
+    OPENAUTO_LOG(info) << "[AndroidBluetoothServer] PSKEY: (" << config_->getWifiPassword().size() << " characters, not logged)";
 
     if(config_->getWifiMAC().empty())
     {
